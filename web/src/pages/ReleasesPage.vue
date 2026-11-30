@@ -29,16 +29,40 @@ const restoredAt = ref(null)
 
 const releases = computed(() => overview.value?.releases || [])
 const repos = computed(() => overview.value?.repos || [])
-const prefix = computed(() => overview.value?.prefix || 'release/')
+// `prefixes` is current; `prefix` keeps an older single-prefix payload working.
+const prefixes = computed(() => {
+  const configured = overview.value?.prefixes
+  if (Array.isArray(configured) && configured.length) return configured
+  return overview.value?.prefix ? [overview.value.prefix] : ['release/']
+})
+const prefixLabel = computed(() => prefixes.value.join(', '))
+
+function releaseFor (version) {
+  return releases.value.find(release => release.version === version) || null
+}
+
+/** The branch that carries `version` in `repoId`, or null when it has none. */
+function branchIn (repoId, version) {
+  const release = releaseFor(version)
+  return release?.branches?.[repoId] || release?.branch || null
+}
+
+/** A representative branch name for `version`, used by the pair chips. */
+function branchFor (version) {
+  return releaseFor(version)?.branch || null
+}
 
 /**
- * Identifies the exact comparison — the same branches over the same repos — so
- * a stored snapshot is only ever served back for matching inputs.
+ * Identifies the exact comparison — every repo's base and target branch — so a
+ * stored snapshot is only ever served back for matching inputs. Repositories can
+ * keep the same version behind different prefixes, so the per-repo refs matter.
  */
 const compareKey = computed(() => {
   if (!base.value || !target.value || !selectedRepoIds.value.length) return null
-  const repos = [...selectedRepoIds.value].sort().join(',')
-  return `releases:${prefix.value}${base.value}..${prefix.value}${target.value}|${repos}`
+  const refs = [...selectedRepoIds.value]
+    .sort()
+    .map(id => `${branchIn(id, base.value)}..${branchIn(id, target.value)}`)
+  return `releases:${refs.join('|')}`
 })
 
 const releaseOptions = computed(() => releases.value.map(r => ({
@@ -174,10 +198,20 @@ async function runCompare (refresh = false) {
   comparing.value = true
   comparison.value = null
   restoredAt.value = null
+  // Let each repository name the branch itself: one repo may keep the release
+  // as `release/1.2.3`, another as `feature/release-1.2.3`.
+  const baseByRepo = {}
+  const targetByRepo = {}
+  for (const id of selectedRepoIds.value) {
+    baseByRepo[id] = branchIn(id, base.value)
+    targetByRepo[id] = branchIn(id, target.value)
+  }
   try {
     comparison.value = await api.compare({
-      base: prefix.value + base.value,
-      target: prefix.value + target.value,
+      base: branchFor(base.value),
+      target: branchFor(target.value),
+      baseByRepo,
+      targetByRepo,
       repoIds: selectedRepoIds.value,
       refresh
     })
@@ -444,9 +478,9 @@ onActivated(() => {
         </v-row>
 
         <div v-if="base && target" class="d-flex align-center ga-2 mt-3 flex-wrap">
-          <v-chip size="small" variant="tonal" class="branch-chip">{{ prefix }}{{ base }}</v-chip>
+          <v-chip size="small" variant="tonal" class="branch-chip">{{ branchFor(base) }}</v-chip>
           <v-icon icon="mdi-arrow-right" size="16" class="text-medium-emphasis" />
-          <v-chip size="small" variant="tonal" color="primary" class="branch-chip">{{ prefix }}{{ target }}</v-chip>
+          <v-chip size="small" variant="tonal" color="primary" class="branch-chip">{{ branchFor(target) }}</v-chip>
           <span class="text-body-small text-medium-emphasis ml-2">
             shows what {{ target }} adds on top of {{ base }}
           </span>
@@ -469,32 +503,34 @@ onActivated(() => {
         <v-icon icon="mdi-view-grid-outline" size="18" /> Release branch coverage
       </v-card-title>
       <v-divider />
-      <div class="scroll-pane" style="max-height: 460px">
-        <v-table density="compact">
-          <thead>
-            <tr>
-              <th class="text-left">Release</th>
-              <th v-for="repo in repos" :key="repo.id" class="text-left">{{ repo.name }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="release in releases" :key="release.version" class="hover-row">
-              <td>
-                <span class="mono font-weight-medium">{{ release.version }}</span>
-                <v-chip v-if="!release.isSemver" size="x-small" variant="tonal" class="ml-2">ad-hoc</v-chip>
-              </td>
-              <td v-for="repo in repos" :key="repo.id">
-                <v-icon
-                  :icon="release.repos.includes(repo.id) ? 'mdi-check-circle' : 'mdi-minus'"
-                  :color="release.repos.includes(repo.id) ? 'success' : undefined"
-                  size="16"
-                  :class="release.repos.includes(repo.id) ? '' : 'text-disabled'"
-                />
-              </td>
-            </tr>
-          </tbody>
-        </v-table>
-      </div>
+      <v-alert v-if="!releases.length" type="info" density="compact" variant="tonal" class="ma-4">
+        No branches start with <span class="mono">{{ prefixLabel }}</span> in any enabled repository.
+        Check the release branch prefixes in Settings.
+      </v-alert>
+      <v-table v-else density="compact" fixed-header class="coverage-table">
+        <thead>
+          <tr>
+            <th class="text-left">Release</th>
+            <th v-for="repo in repos" :key="repo.id" class="text-left">{{ repo.name }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr v-for="release in releases" :key="release.version" class="hover-row">
+            <td>
+              <span class="mono font-weight-medium">{{ release.version }}</span>
+              <v-chip v-if="!release.isSemver" size="x-small" variant="tonal" class="ml-2">ad-hoc</v-chip>
+            </td>
+            <td v-for="repo in repos" :key="repo.id">
+              <v-icon
+                :icon="release.repos.includes(repo.id) ? 'mdi-check-circle' : 'mdi-minus'"
+                :color="release.repos.includes(repo.id) ? 'success' : undefined"
+                size="16"
+                :class="release.repos.includes(repo.id) ? '' : 'text-disabled'"
+              />
+            </td>
+          </tr>
+        </tbody>
+      </v-table>
     </v-card>
 
     <v-skeleton-loader v-if="comparing" type="article, list-item-three-line@3" class="rounded-lg" />
@@ -694,3 +730,11 @@ onActivated(() => {
     </template>
   </v-container>
 </template>
+
+<style scoped>
+/* The wrapper is the scroll container, so Vuetify's fixed header (repo names)
+   can stay pinned while longer release lists scroll beneath it. */
+.coverage-table :deep(.v-table__wrapper) {
+  max-height: 460px;
+}
+</style>

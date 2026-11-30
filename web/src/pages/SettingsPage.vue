@@ -176,8 +176,9 @@ onMounted(load)
       <v-card-text class="d-flex flex-column ga-4">
         <v-text-field
           v-model="settings.releaseBranchPrefix"
-          label="Release branch prefix"
-          hint="Branches starting with this are treated as releases. Default: release/"
+          label="Release branch prefixes"
+          placeholder="release/, feature/release-"
+          hint="Comma- or semicolon-separated. Branches starting with any of these are treated as releases. Default: release/"
           persistent-hint
           class="mono"
         />

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { collateReleases } from '../server/lib/versions.mjs'
+import { collateReleases, parsePrefixes } from '../server/lib/versions.mjs'
 
 /**
  * The Aurora demo project.
@@ -806,29 +806,34 @@ export function releaseOverview (store) {
     branches: branchListFor(store, repo),
     error: null
   }))
-  const releases = collateReleases(perRepo, store.settings.releaseBranchPrefix)
+  const configured = store.settings.releaseBranchPrefix
+  const prefixes = parsePrefixes(configured)
+  const releases = collateReleases(perRepo, prefixes)
   return {
-    prefix: store.settings.releaseBranchPrefix,
+    prefix: configured,
+    prefixes,
     repos: perRepo.map(entry => ({ ...entry.repo, error: null, branchCount: entry.branches.length })),
     releases,
     errors: []
   }
 }
 
-export function compareAcrossRepos (store, { base, target, repoIds }) {
+export function compareAcrossRepos (store, { base, target, baseByRepo, targetByRepo, repoIds }) {
   const allowed = new Set(store.repos.filter(repo => repo.enabled).map(repo => repo.id))
   const wanted = (repoIds?.length ? repoIds : [...allowed]).filter(id => allowed.has(id))
   const results = wanted.map(id => {
     const repo = store.repos.find(candidate => candidate.id === id)
+    const repoBase = baseByRepo?.[id] || base
+    const repoTarget = targetByRepo?.[id] || target
     const branches = store.branchNames[id] || []
     const names = new Set(branches)
-    if (!names.has(base) || !names.has(target)) {
+    if (!names.has(repoBase) || !names.has(repoTarget)) {
       return {
         repo: publicRepo(repo),
         status: 'skipped',
-        reason: !names.has(base) && !names.has(target)
+        reason: !names.has(repoBase) && !names.has(repoTarget)
           ? 'Neither branch exists here'
-          : `Missing ${!names.has(base) ? base : target}`
+          : `Missing ${!names.has(repoBase) ? repoBase : repoTarget}`
       }
     }
     const commits = store.commitsByRepo[id] || []
@@ -837,10 +842,12 @@ export function compareAcrossRepos (store, { base, target, repoIds }) {
       status: 'ok',
       cached: false,
       fetchedAt: new Date().toISOString(),
-      baseTip: sha(`${id}:${base}`),
-      targetTip: sha(`${id}:${target}`),
-      baseUrl: branchUrl(repo, base),
-      targetUrl: branchUrl(repo, target),
+      base: repoBase,
+      target: repoTarget,
+      baseTip: sha(`${id}:${repoBase}`),
+      targetTip: sha(`${id}:${repoTarget}`),
+      baseUrl: branchUrl(repo, repoBase),
+      targetUrl: branchUrl(repo, repoTarget),
       counts: { ahead: commits.length, behind: 0 },
       commits
     }

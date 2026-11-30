@@ -616,7 +616,7 @@ settings above. The working day defaults to 8h and new worklogs are stamped at
 
 | Setting | Default | Purpose |
 | --- | --- | --- |
-| Release branch prefix | `release/` | Which branches count as releases |
+| Release branch prefixes | `release/` | Comma- or semicolon-separated prefixes; a branch starting with any of them counts as a release |
 | Issue key pattern | `[A-Z][A-Z0-9]+-\d+` | Regex for finding ticket references in commit messages |
 | Display timezone | browser | Zone all dates are rendered in |
 | Jira base URL | — | Atlassian site used for the Jira cross-check, **Jira releases** and the Time logger |

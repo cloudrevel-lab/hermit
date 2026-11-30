@@ -183,3 +183,29 @@ test('settings and cache mutations are local to the demo process', async () => {
   assert.equal((await get('/settings')).body.settings.timezone, 'Australia/Sydney')
   assert.equal((await get('/cache')).body.entries, 128)
 })
+
+test('release branch prefixes are comma- or semicolon-separated', async () => {
+  const saved = await send('PUT', '/settings', {
+    releaseBranchPrefix: ' release/ ; feature/release- , '
+  })
+  assert.equal(saved.response.status, 200)
+
+  const releases = await get('/git/releases')
+  assert.deepEqual(releases.body.prefixes, ['release/', 'feature/release-'])
+  assert.ok(releases.body.releases.length)
+
+  await reset()
+})
+
+test('a comparison names the branch per repository', async () => {
+  const { response, body } = await send('POST', '/git/compare', {
+    base: 'release/2.3.0',
+    target: 'release/2.4.0',
+    baseByRepo: { 'repo-web': 'release/2.2.1' },
+    targetByRepo: { 'repo-web': 'release/2.4.0' },
+    repoIds: ['repo-api', 'repo-web']
+  })
+  assert.equal(response.status, 200)
+  assert.equal(body.results.find(result => result.repo.id === 'repo-api').base, 'release/2.3.0')
+  assert.equal(body.results.find(result => result.repo.id === 'repo-web').base, 'release/2.2.1')
+})

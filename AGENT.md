@@ -422,6 +422,16 @@ Real branches include `release/2025-05-02` and `release/PROJ-96-file-upload`.
 dropping them, and "previous release" only steps through semver versions.
 Do not assume `x.y.z` when touching that file.
 
+A repository may also use more than one convention — `release/1.2.3` alongside
+`feature/release-1.2.3`. **Release branch prefixes** accepts a comma- or
+semicolon-separated list; `parsePrefixes()` normalises it (an empty setting still
+means `release/`), `matchPrefix()` picks the longest match, and
+`collateReleases()` records the prefix and branch that first produced each
+version (`prefix`, `branch`) plus every repo's actual branch
+(`branches[repoId]`). Use that per-repo map when building a branch name — never
+assume one prefix applies to every repo. `/git/compare` therefore accepts
+optional `baseByRepo` / `targetByRepo` maps.
+
 ## Caching model
 
 `lib/cache.mjs` is a read-through cache over a single JSON file.

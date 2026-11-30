@@ -22,10 +22,17 @@ gitRouter.get('/releases', async (req, res, next) => {
 
 gitRouter.post('/compare', async (req, res, next) => {
   try {
-    const { base, target, repoIds, refresh } = req.body || {}
+    const { base, target, baseByRepo, targetByRepo, repoIds, refresh } = req.body || {}
     if (!base || !target) return res.status(400).json({ error: 'base and target branches are required' })
     if (base === target) return res.status(400).json({ error: 'Pick two different branches' })
-    res.json(await compareAcrossRepos({ base, target, repoIds, refresh: Boolean(refresh) }))
+    res.json(await compareAcrossRepos({
+      base,
+      target,
+      baseByRepo: baseByRepo && typeof baseByRepo === 'object' ? baseByRepo : null,
+      targetByRepo: targetByRepo && typeof targetByRepo === 'object' ? targetByRepo : null,
+      repoIds,
+      refresh: Boolean(refresh)
+    }))
   } catch (err) { next(err) }
 })
 

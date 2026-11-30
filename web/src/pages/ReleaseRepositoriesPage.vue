@@ -15,7 +15,13 @@ const SELECTION_KEY = 'releaseRepositories.selection'
 
 const releases = computed(() => overview.value?.releases || [])
 const repos = computed(() => overview.value?.repos || [])
-const prefix = computed(() => overview.value?.prefix || 'release/')
+// `prefixes` is current; `prefix` keeps an older single-prefix payload working.
+const prefixes = computed(() => {
+  const configured = overview.value?.prefixes
+  if (Array.isArray(configured) && configured.length) return configured
+  return overview.value?.prefix ? [overview.value.prefix] : ['release/']
+})
+const prefixLabel = computed(() => prefixes.value.join(', '))
 
 /** A repo whose branch list failed cannot answer "has the branch?" either way. */
 const selectableRepos = computed(() => repos.value.filter(repo => !repo.error))
@@ -62,7 +68,9 @@ const repositoriesWithBranch = computed(() => {
     .filter(repo => release.repos.includes(repo.id))
     .map(repo => ({
       ...repo,
-      branch: release.branch,
+      // Repos can keep the same version behind different prefixes, so the
+      // server records the branch name per repo.
+      branch: release.branches?.[repo.id] || release.branch,
       tip: release.tips?.[repo.id] || null,
       branchUrl: release.urls?.[repo.id] || repo.url
     }))
@@ -251,8 +259,8 @@ onMounted(() => load())
       </v-alert>
 
       <v-alert v-if="!loading && !releases.length" type="info" density="compact" variant="tonal" class="mb-3">
-        No branches start with <span class="mono">{{ prefix }}</span> in any enabled repository.
-        Check the release branch prefix in Settings.
+        No branches start with <span class="mono">{{ prefixLabel }}</span> in any enabled repository.
+        Check the release branch prefixes in Settings.
       </v-alert>
 
       <v-alert v-if="selectedRelease && !selectedRepoIds.length" type="info" density="compact" variant="tonal" class="mb-3">
@@ -308,7 +316,7 @@ onMounted(() => load())
         <v-card class="mb-4">
           <v-card-title class="text-title-small d-flex align-center ga-2 flex-wrap">
             <v-icon icon="mdi-source-repository" size="18" />
-            <span>Repositories with {{ selectedRelease.branch }}</span>
+            <span>Repositories with {{ selectedRelease.version }}</span>
             <v-chip size="x-small" variant="tonal" color="primary">
               {{ repositoriesWithBranch.length }}
             </v-chip>
@@ -319,7 +327,7 @@ onMounted(() => load())
             v-if="!repositoriesWithBranch.length"
             icon="mdi-source-branch-remove"
             title="None of the selected repositories has this branch"
-            text="Widen the Repositories filter, or check the release branch prefix in Settings."
+            text="Widen the Repositories filter, or check the release branch prefixes in Settings."
           />
 
           <v-table v-else density="comfortable">

@@ -33,33 +33,58 @@ export function compareVersions (a, b) {
   return String(b).localeCompare(String(a), undefined, { numeric: true })
 }
 
-export function stripPrefix (branch, prefix) {
-  return branch.startsWith(prefix) ? branch.slice(prefix.length) : branch
+const DEFAULT_PREFIX = 'release/'
+
+/**
+ * Settings hold the prefixes as one comma- or semicolon-separated string, but
+ * callers may pass an array (or a single prefix). A cleared field still means
+ * `release/` — otherwise every branch would suddenly become a release.
+ */
+export function parsePrefixes (value) {
+  const parts = Array.isArray(value) ? value : String(value ?? '').split(/[,;]/)
+  const prefixes = [...new Set(parts.map(part => String(part).trim()).filter(Boolean))]
+  return prefixes.length ? prefixes : [DEFAULT_PREFIX]
+}
+
+/**
+ * The configured prefix a branch belongs to, or null. Longest match wins, so a
+ * nested prefix such as `feature/release-` outranks a broader `feature/`.
+ */
+export function matchPrefix (branch, prefixes) {
+  const ordered = [...parsePrefixes(prefixes)].sort((a, b) => b.length - a.length)
+  return ordered.find(prefix => branch.startsWith(prefix)) || null
 }
 
 /**
  * Collapses per-repo branch lists into one release list:
- *   [{ version, branch, repos: [repoId], missing: [repoId], tips, urls }]
+ *   [{ version, branch, prefix, repos: [repoId], missing: [repoId], tips, urls, branches }]
  *
- * `tips` and `urls` are keyed by repo id so a caller can show, per repository,
- * which commit the release branch points at and link straight to the branch.
+ * `tips`, `urls` and `branches` are keyed by repo id so a caller can show, per
+ * repository, which branch carries the release and where it points. `branch`
+ * and `prefix` describe the first branch that produced the version; the same
+ * version can sit behind different prefixes in different repositories, so the
+ * per-repo `branches` map is authoritative.
  */
-export function collateReleases (perRepo, prefix) {
+export function collateReleases (perRepo, prefixes) {
   const byVersion = new Map()
   const allRepoIds = perRepo.map(r => r.repoId)
 
   for (const { repoId, branches, error } of perRepo) {
     if (error) continue
     for (const branch of branches) {
-      if (!branch.name.startsWith(prefix)) continue
-      const version = stripPrefix(branch.name, prefix)
+      const prefix = matchPrefix(branch.name, prefixes)
+      if (!prefix) continue
+      const version = branch.name.slice(prefix.length)
+      // A branch named exactly like the prefix has no version to show.
+      if (!version) continue
       if (!byVersion.has(version)) {
-        byVersion.set(version, { version, branch: branch.name, repos: [], tips: {}, urls: {} })
+        byVersion.set(version, { version, branch: branch.name, prefix, repos: [], tips: {}, urls: {}, branches: {} })
       }
       const entry = byVersion.get(version)
       entry.repos.push(repoId)
       entry.tips[repoId] = branch.objectId
       entry.urls[repoId] = branch.url || null
+      entry.branches[repoId] = branch.name
     }
   }
 

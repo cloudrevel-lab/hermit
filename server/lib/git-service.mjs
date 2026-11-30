@@ -3,7 +3,7 @@ import { getDb } from './db.mjs'
 import { mapLimit } from './http.mjs'
 import { extractIssueKeys } from './jira.mjs'
 import { listRepos, enabledRepos, publicRepo, repoWithPlugin } from './repos.mjs'
-import { collateReleases } from './versions.mjs'
+import { collateReleases, parsePrefixes } from './versions.mjs'
 
 function describeError (err) {
   return { message: err.message, status: err.status || 502, hint: err.hint || null }
@@ -103,12 +103,15 @@ async function allBranches ({ refresh = false } = {}) {
 
 export async function releaseOverview ({ refresh = false } = {}) {
   const db = await getDb()
-  const prefix = db.data.settings.releaseBranchPrefix
+  const configured = db.data.settings.releaseBranchPrefix
+  const prefixes = parsePrefixes(configured)
   const perRepo = await allBranches({ refresh })
   return {
-    prefix,
+    // `prefix` stays as the raw setting so older callers keep working.
+    prefix: configured,
+    prefixes,
     repos: perRepo.map(r => ({ ...r.repo, error: r.error || null, branchCount: r.branches.length })),
-    releases: collateReleases(perRepo, prefix),
+    releases: collateReleases(perRepo, prefixes),
     errors: perRepo.filter(r => r.error).map(r => ({ repo: r.repo.name, ...r.error }))
   }
 }
@@ -177,7 +180,13 @@ export async function activePullRequests ({ refresh = false } = {}) {
   }
 }
 
-export async function compareAcrossRepos ({ base, target, repoIds, refresh = false }) {
+/**
+ * Compares across repos. `base` and `target` are the fallback ref names;
+ * `baseByRepo` / `targetByRepo` name the branch per repo, because a repository
+ * may keep its releases behind a different prefix (`release/1.2.3` in one,
+ * `feature/release-1.2.3` in another).
+ */
+export async function compareAcrossRepos ({ base, target, baseByRepo, targetByRepo, repoIds, refresh = false }) {
   const perRepo = await allBranches({ refresh })
   const wanted = repoIds?.length ? perRepo.filter(r => repoIds.includes(r.repoId)) : perRepo
   const db = await getDb()
@@ -186,14 +195,18 @@ export async function compareAcrossRepos ({ base, target, repoIds, refresh = fal
     const { repo, branches, error } = entry
     if (error) return { repo, status: 'error', ...error }
 
+    const repoBase = baseByRepo?.[repo.id] || base
+    const repoTarget = targetByRepo?.[repo.id] || target
     const names = new Set(branches.map(b => b.name))
-    const hasBase = names.has(base)
-    const hasTarget = names.has(target)
+    const hasBase = names.has(repoBase)
+    const hasTarget = names.has(repoTarget)
     if (!hasBase || !hasTarget) {
       return {
         repo,
         status: 'skipped',
-        reason: !hasBase && !hasTarget ? 'Neither branch exists here' : `Missing ${!hasBase ? base : target}`
+        reason: !hasBase && !hasTarget
+          ? 'Neither branch exists here'
+          : `Missing ${!hasBase ? repoBase : repoTarget}`
       }
     }
 
@@ -201,19 +214,21 @@ export async function compareAcrossRepos ({ base, target, repoIds, refresh = fal
     try {
       const { repo: stored, plugin } = await repoWithPlugin(repo.id)
       // Keyed by both tip SHAs, so a cached range can never be stale.
-      const key = `range:v3:${repo.id}:${tip(base)}..${tip(target)}`
+      const key = `range:v3:${repo.id}:${tip(repoBase)}..${tip(repoTarget)}`
       const { value, cached: fromCache, at } = await cached(key, refresh ? 0 : TTL.range,
-        () => commitRange(plugin, stored.coords, { base, target }))
+        () => commitRange(plugin, stored.coords, { base: repoBase, target: repoTarget }))
 
       return {
         repo,
         status: 'ok',
         cached: fromCache,
         fetchedAt: new Date(at).toISOString(),
-        baseTip: tip(base),
-        targetTip: tip(target),
-        baseUrl: plugin.branchWebUrl(stored.coords, base),
-        targetUrl: plugin.branchWebUrl(stored.coords, target),
+        base: repoBase,
+        target: repoTarget,
+        baseTip: tip(repoBase),
+        targetTip: tip(repoTarget),
+        baseUrl: plugin.branchWebUrl(stored.coords, repoBase),
+        targetUrl: plugin.branchWebUrl(stored.coords, repoTarget),
         counts: value.counts,
         commits: decorate(plugin, stored.coords,
           withIssueKeys(value.commits, db.data.settings.issueKeyPattern))
